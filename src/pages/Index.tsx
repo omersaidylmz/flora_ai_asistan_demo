@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import VoiceOrb from "@/components/VoiceOrb";
 import ChatTranscript, { type Message } from "@/components/ChatTranscript";
+import PipelineTimings from "@/components/PipelineTimings";
 import { useAudioRecorder } from "@/hooks/useAudioRecorder";
-import { sendVoiceToAI, playBase64Audio } from "@/lib/voice-api";
+import { sendVoiceToAI, playBase64Audio, type VoiceTimings } from "@/lib/voice-api";
 import { useToast } from "@/hooks/use-toast";
 
 type AgentStatus = "idle" | "listening" | "thinking" | "speaking";
@@ -10,9 +11,25 @@ type AgentStatus = "idle" | "listening" | "thinking" | "speaking";
 const Index = () => {
   const [status, setStatus] = useState<AgentStatus>("idle");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [timings, setTimings] = useState<VoiceTimings | null>(null);
+  const [activeStage, setActiveStage] = useState<string | null>(null);
+  const [stageStartTime, setStageStartTime] = useState<number>(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const { isRecording, startRecording, stopRecording } = useAudioRecorder();
   const { toast } = useToast();
+
+  // Live elapsed timer
+  useEffect(() => {
+    if (!activeStage || !stageStartTime) {
+      setElapsedMs(0);
+      return;
+    }
+    const interval = setInterval(() => {
+      setElapsedMs(Date.now() - stageStartTime);
+    }, 50);
+    return () => clearInterval(interval);
+  }, [activeStage, stageStartTime]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -20,9 +37,13 @@ const Index = () => {
     }
   }, [messages]);
 
+  const startStage = (stage: string) => {
+    setActiveStage(stage);
+    setStageStartTime(Date.now());
+  };
+
   const handleOrbClick = useCallback(async () => {
     if (status === "listening") {
-      // Stop recording and process
       const audioBlob = await stopRecording();
       if (!audioBlob) {
         setStatus("idle");
@@ -30,9 +51,19 @@ const Index = () => {
       }
 
       setStatus("thinking");
+      setTimings(null);
+
+      // Show STT stage while request processes
+      startStage("stt");
 
       try {
         const result = await sendVoiceToAI(audioBlob);
+
+        // Set returned timings
+        if (result.timings) {
+          setTimings(result.timings);
+        }
+        setActiveStage(null);
 
         if (result.user_text) {
           setMessages((prev) => [
@@ -50,14 +81,17 @@ const Index = () => {
 
         if (result.audio) {
           setStatus("speaking");
+          startStage("playing");
           try {
             await playBase64Audio(result.audio);
           } catch (e) {
             console.error("Audio playback failed:", e);
           }
+          setActiveStage(null);
         }
       } catch (e) {
         console.error("Voice chat error:", e);
+        setActiveStage(null);
         toast({
           variant: "destructive",
           title: "Hata",
@@ -67,9 +101,9 @@ const Index = () => {
 
       setStatus("idle");
     } else if (status === "idle") {
-      // Start recording
       try {
         await startRecording();
+        setTimings(null);
         setStatus("listening");
       } catch (e) {
         toast({
@@ -79,7 +113,6 @@ const Index = () => {
         });
       }
     }
-    // If thinking or speaking, ignore clicks
   }, [status, stopRecording, startRecording, toast]);
 
   return (
@@ -88,26 +121,18 @@ const Index = () => {
       <header className="flex items-center justify-between px-6 py-4 border-b border-border/50">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center">
-            <svg
-              className="w-4 h-4 text-primary"
-              fill="currentColor"
-              viewBox="0 0 20 20"
-            >
+            <svg className="w-4 h-4 text-primary" fill="currentColor" viewBox="0 0 20 20">
               <path d="M7 4a3 3 0 016 0v4a3 3 0 11-6 0V4zm4 10.93A7.001 7.001 0 0017 8a1 1 0 10-2 0A5 5 0 015 8a1 1 0 00-2 0 7.001 7.001 0 006 6.93V17H6a1 1 0 100 2h8a1 1 0 100-2h-3v-2.07z" />
             </svg>
           </div>
           <div>
-            <h1 className="text-sm font-semibold text-foreground">
-              Freya Voice AI
-            </h1>
+            <h1 className="text-sm font-semibold text-foreground">Freya Voice AI</h1>
             <p className="text-xs text-muted-foreground">Sesli Asistan</p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <div
-            className={`w-2 h-2 rounded-full ${status !== "idle" ? "bg-primary animate-pulse" : "bg-muted-foreground/40"}`}
-          />
+          <div className={`w-2 h-2 rounded-full ${status !== "idle" ? "bg-primary animate-pulse" : "bg-muted-foreground/40"}`} />
           <span className="text-xs text-muted-foreground">
             {status !== "idle" ? "Aktif" : "Hazır"}
           </span>
@@ -118,18 +143,25 @@ const Index = () => {
       <main className="flex-1 flex flex-col items-center justify-center relative overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,hsl(174_72%_52%/0.04)_0%,transparent_70%)]" />
 
-        <div className="relative z-10 flex flex-col items-center gap-16">
+        <div className="relative z-10 flex flex-col items-center gap-8">
           <VoiceOrb status={status} onClick={handleOrbClick} />
+
+          {/* Pipeline timings display */}
+          <PipelineTimings
+            timings={timings}
+            activeStage={activeStage}
+            elapsedMs={elapsedMs}
+          />
         </div>
 
         <div
           ref={scrollRef}
-          className="relative z-10 w-full max-h-[35vh] overflow-y-auto mt-16 px-4 pb-6"
+          className="relative z-10 w-full max-h-[35vh] overflow-y-auto mt-12 px-4 pb-6"
         >
           <ChatTranscript messages={messages} />
         </div>
 
-        {messages.length === 0 && status === "idle" && (
+        {messages.length === 0 && status === "idle" && !timings && (
           <p className="relative z-10 text-muted-foreground/60 text-sm mt-8 animate-fade-in-up">
             Sormak istediğiniz bir şey var mı?
           </p>

@@ -26,35 +26,44 @@ serve(async (req) => {
       const audioFile = formData.get("audio") as File;
       if (!audioFile) throw new Error("No audio file provided");
 
-      // 1. Upload audio using fal client
+      const timings: Record<string, number> = {};
+
+      // 1. Upload audio
+      const uploadStart = Date.now();
       const audioBlob = new Blob([await audioFile.arrayBuffer()], { type: "audio/webm" });
       const audioUrl = await fal.storage.upload(audioBlob);
+      timings.upload_ms = Date.now() - uploadStart;
       console.log("Uploaded audio URL:", audioUrl);
 
       // 2. STT
+      const sttStart = Date.now();
       const sttResult = await fal.run("freya-mypsdi253hbk/freya-stt/generate", {
         input: { audio_url: audioUrl, language: "tr" },
       });
+      timings.stt_ms = Date.now() - sttStart;
       console.log("STT result:", JSON.stringify(sttResult.data));
       const userText = (sttResult.data as any)?.text?.trim();
 
       if (!userText) {
         return new Response(
-          JSON.stringify({ error: "Ses anlaşılamadı", user_text: "" }),
+          JSON.stringify({ error: "Ses anlaşılamadı", user_text: "", timings }),
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
 
       // 3. LLM
+      const llmStart = Date.now();
       const llmResult = await fal.run("fal-ai/any-llm", {
         input: {
           prompt: `Kısa ve öz cevap ver. Soru: ${userText}`,
           system_prompt: "Çok kısa ve öz cevaplar ver.",
         },
       });
+      timings.llm_ms = Date.now() - llmStart;
       const aiResponse = (llmResult.data as any)?.output || "Anlayamadım.";
 
       // 4. TTS
+      const ttsStart = Date.now();
       const ttsRes = await fetch(
         "https://fal.run/freya-mypsdi253hbk/freya-tts/audio/speech",
         {
@@ -66,6 +75,7 @@ serve(async (req) => {
           body: JSON.stringify({ input: aiResponse, response_format: "wav" }),
         }
       );
+      timings.tts_ms = Date.now() - ttsStart;
 
       let audio: string | null = null;
       if (ttsRes.ok) {
@@ -76,7 +86,7 @@ serve(async (req) => {
       }
 
       return new Response(
-        JSON.stringify({ user_text: userText, ai_response: aiResponse, audio }),
+        JSON.stringify({ user_text: userText, ai_response: aiResponse, audio, timings }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     } else {
@@ -84,14 +94,19 @@ serve(async (req) => {
       const { text } = await req.json();
       if (!text) throw new Error("No text provided");
 
+      const timings: Record<string, number> = {};
+
+      const llmStart = Date.now();
       const llmResult = await fal.run("fal-ai/any-llm", {
         input: {
           prompt: `Kısa ve öz cevap ver. Soru: ${text}`,
           system_prompt: "Çok kısa ve öz cevaplar ver.",
         },
       });
+      timings.llm_ms = Date.now() - llmStart;
       const aiResponse = (llmResult.data as any)?.output || "Anlayamadım.";
 
+      const ttsStart = Date.now();
       const ttsRes = await fetch(
         "https://fal.run/freya-mypsdi253hbk/freya-tts/audio/speech",
         {
@@ -103,6 +118,7 @@ serve(async (req) => {
           body: JSON.stringify({ input: aiResponse, response_format: "wav" }),
         }
       );
+      timings.tts_ms = Date.now() - ttsStart;
 
       let audio: string | null = null;
       if (ttsRes.ok) {
@@ -111,7 +127,7 @@ serve(async (req) => {
       }
 
       return new Response(
-        JSON.stringify({ ai_response: aiResponse, audio }),
+        JSON.stringify({ ai_response: aiResponse, audio, timings }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }

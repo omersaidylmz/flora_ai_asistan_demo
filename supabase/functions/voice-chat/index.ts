@@ -1,10 +1,49 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { encode as base64Encode } from "https://deno.land/std@0.168.0/encoding/base64.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
+
+async function uploadToFal(audioBytes: ArrayBuffer, falKey: string): Promise<string> {
+  // Use fal.ai REST storage upload (multipart)
+  const form = new FormData();
+  const blob = new Blob([audioBytes], { type: "audio/webm" });
+  form.append("file", blob, "audio.webm");
+
+  const res = await fetch("https://fal.ai/api/storage/upload", {
+    method: "POST",
+    headers: {
+      Authorization: `Key ${falKey}`,
+    },
+    body: form,
+  });
+
+  if (!res.ok) {
+    // Try alternative endpoint
+    const res2 = await fetch("https://rest.alpha.fal.ai/storage/upload/file", {
+      method: "PUT",
+      headers: {
+        Authorization: `Key ${falKey}`,
+        "Content-Type": "audio/webm",
+      },
+      body: audioBytes,
+    });
+
+    if (!res2.ok) {
+      const errText = await res2.text();
+      console.error("Upload fallback failed:", res2.status, errText);
+      throw new Error(`Upload failed: ${res2.status}`);
+    }
+    const data2 = await res2.json();
+    return data2.url || data2.file_url || data2.access_url;
+  }
+
+  const data = await res.json();
+  return data.url || data.file_url || data.access_url;
+}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -17,47 +56,25 @@ serve(async (req) => {
 
     const contentType = req.headers.get("content-type") || "";
 
-    // Check if it's a multipart form (audio upload) or JSON
     if (contentType.includes("multipart/form-data")) {
-      // --- FULL PIPELINE: audio in -> text + ai_response + audio out ---
       const formData = await req.formData();
       const audioFile = formData.get("audio") as File;
       if (!audioFile) throw new Error("No audio file provided");
 
-      // 1. Upload audio to fal
       const audioBytes = await audioFile.arrayBuffer();
-      const uploadRes = await fetch("https://fal.run/fal-ai/upload", {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${FAL_KEY}`,
-          "Content-Type": "application/octet-stream",
-        },
-        body: audioBytes,
-      });
 
+      // 1. Upload audio
       let audioUrl: string;
-      if (uploadRes.ok) {
-        const uploadData = await uploadRes.json();
-        audioUrl = uploadData.url || uploadData.file_url;
-      } else {
-        // Fallback: use fal queue upload
-        const blob = new Blob([audioBytes], { type: "audio/webm" });
-        const uploadForm = new FormData();
-        uploadForm.append("file", blob, "audio.webm");
-
-        const fallbackRes = await fetch(
-          "https://rest.alpha.fal.ai/storage/upload",
-          {
-            method: "POST",
-            headers: { Authorization: `Key ${FAL_KEY}` },
-            body: uploadForm,
-          }
-        );
-        const fallbackData = await fallbackRes.json();
-        audioUrl = fallbackData.url || fallbackData.file_url;
+      try {
+        audioUrl = await uploadToFal(audioBytes, FAL_KEY);
+      } catch (uploadErr) {
+        console.error("All upload methods failed, trying data URI approach");
+        // Last resort: encode as base64 data URI and pass directly
+        const b64 = base64Encode(new Uint8Array(audioBytes));
+        audioUrl = `data:audio/webm;base64,${b64}`;
       }
 
-      if (!audioUrl) throw new Error("Failed to upload audio");
+      console.log("Audio URL obtained:", audioUrl?.substring(0, 80));
 
       // 2. STT
       const sttRes = await fetch(
@@ -71,7 +88,15 @@ serve(async (req) => {
           body: JSON.stringify({ audio_url: audioUrl, language: "tr" }),
         }
       );
+
+      if (!sttRes.ok) {
+        const sttErr = await sttRes.text();
+        console.error("STT error:", sttRes.status, sttErr);
+        throw new Error(`STT failed: ${sttRes.status}`);
+      }
+
       const sttData = await sttRes.json();
+      console.log("STT result:", JSON.stringify(sttData));
       const userText = sttData.text?.trim();
 
       if (!userText) {
@@ -115,41 +140,28 @@ serve(async (req) => {
         }
       );
 
-      if (!ttsRes.ok) {
-        // Return text response without audio
-        return new Response(
-          JSON.stringify({
-            user_text: userText,
-            ai_response: aiResponse,
-            audio: null,
-          }),
-          {
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          }
-        );
+      let audio: string | null = null;
+      if (ttsRes.ok) {
+        const audioBuffer = await ttsRes.arrayBuffer();
+        audio = base64Encode(new Uint8Array(audioBuffer));
+      } else {
+        console.error("TTS error:", ttsRes.status, await ttsRes.text());
       }
-
-      const audioBuffer = await ttsRes.arrayBuffer();
-      const base64Audio = btoa(
-        String.fromCharCode(...new Uint8Array(audioBuffer))
-      );
 
       return new Response(
         JSON.stringify({
           user_text: userText,
           ai_response: aiResponse,
-          audio: base64Audio,
+          audio,
         }),
         {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         }
       );
     } else {
-      // JSON request - text-only mode
       const { text } = await req.json();
       if (!text) throw new Error("No text provided");
 
-      // LLM
       const llmRes = await fetch("https://fal.run/fal-ai/any-llm", {
         method: "POST",
         headers: {
@@ -164,7 +176,6 @@ serve(async (req) => {
       const llmData = await llmRes.json();
       const aiResponse = llmData.output || "Anlayamadım.";
 
-      // TTS
       const ttsRes = await fetch(
         "https://fal.run/freya-mypsdi253hbk/freya-tts/audio/speech",
         {
@@ -180,10 +191,10 @@ serve(async (req) => {
         }
       );
 
-      let audio = null;
+      let audio: string | null = null;
       if (ttsRes.ok) {
         const audioBuffer = await ttsRes.arrayBuffer();
-        audio = btoa(String.fromCharCode(...new Uint8Array(audioBuffer)));
+        audio = base64Encode(new Uint8Array(audioBuffer));
       }
 
       return new Response(

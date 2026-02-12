@@ -1,9 +1,17 @@
 const VOICE_CHAT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/voice-chat`;
 
+export interface VoiceTimings {
+  upload_ms?: number;
+  stt_ms?: number;
+  llm_ms?: number;
+  tts_ms?: number;
+}
+
 export async function sendVoiceToAI(audioBlob: Blob): Promise<{
   user_text: string;
   ai_response: string;
   audio: string | null;
+  timings?: VoiceTimings;
 }> {
   const formData = new FormData();
   formData.append("audio", audioBlob, "audio.webm");

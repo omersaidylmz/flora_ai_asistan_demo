@@ -1,6 +1,9 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import VoiceOrb from "@/components/VoiceOrb";
 import ChatTranscript, { type Message } from "@/components/ChatTranscript";
+import { useAudioRecorder } from "@/hooks/useAudioRecorder";
+import { sendVoiceToAI, playBase64Audio } from "@/lib/voice-api";
+import { useToast } from "@/hooks/use-toast";
 
 type AgentStatus = "idle" | "listening" | "thinking" | "speaking";
 
@@ -8,6 +11,8 @@ const Index = () => {
   const [status, setStatus] = useState<AgentStatus>("idle");
   const [messages, setMessages] = useState<Message[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const { isRecording, startRecording, stopRecording } = useAudioRecorder();
+  const { toast } = useToast();
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -15,38 +20,67 @@ const Index = () => {
     }
   }, [messages]);
 
-  const simulateConversation = async () => {
-    if (status !== "idle") {
+  const handleOrbClick = useCallback(async () => {
+    if (status === "listening") {
+      // Stop recording and process
+      const audioBlob = await stopRecording();
+      if (!audioBlob) {
+        setStatus("idle");
+        return;
+      }
+
+      setStatus("thinking");
+
+      try {
+        const result = await sendVoiceToAI(audioBlob);
+
+        if (result.user_text) {
+          setMessages((prev) => [
+            ...prev,
+            { role: "user", text: result.user_text, timestamp: new Date() },
+          ]);
+        }
+
+        if (result.ai_response) {
+          setMessages((prev) => [
+            ...prev,
+            { role: "ai", text: result.ai_response, timestamp: new Date() },
+          ]);
+        }
+
+        if (result.audio) {
+          setStatus("speaking");
+          try {
+            await playBase64Audio(result.audio);
+          } catch (e) {
+            console.error("Audio playback failed:", e);
+          }
+        }
+      } catch (e) {
+        console.error("Voice chat error:", e);
+        toast({
+          variant: "destructive",
+          title: "Hata",
+          description: e instanceof Error ? e.message : "Bir hata oluştu",
+        });
+      }
+
       setStatus("idle");
-      return;
+    } else if (status === "idle") {
+      // Start recording
+      try {
+        await startRecording();
+        setStatus("listening");
+      } catch (e) {
+        toast({
+          variant: "destructive",
+          title: "Mikrofon Hatası",
+          description: "Mikrofon erişimi gerekli. Lütfen izin verin.",
+        });
+      }
     }
-
-    // Listening
-    setStatus("listening");
-    await wait(2500);
-
-    const userMsg = "Bugün hava nasıl olacak?";
-    setMessages((prev) => [
-      ...prev,
-      { role: "user", text: userMsg, timestamp: new Date() },
-    ]);
-
-    // Thinking
-    setStatus("thinking");
-    await wait(1800);
-
-    // Speaking
-    setStatus("speaking");
-    const aiMsg =
-      "Bugün hava genel olarak güneşli olacak. Sıcaklık 22 derece civarında seyredecek.";
-    setMessages((prev) => [
-      ...prev,
-      { role: "ai", text: aiMsg, timestamp: new Date() },
-    ]);
-
-    await wait(3000);
-    setStatus("idle");
-  };
+    // If thinking or speaking, ignore clicks
+  }, [status, stopRecording, startRecording, toast]);
 
   return (
     <div className="flex flex-col min-h-screen bg-background">
@@ -82,23 +116,19 @@ const Index = () => {
 
       {/* Main content */}
       <main className="flex-1 flex flex-col items-center justify-center relative overflow-hidden">
-        {/* Background gradient */}
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,hsl(174_72%_52%/0.04)_0%,transparent_70%)]" />
 
-        {/* Orb section */}
         <div className="relative z-10 flex flex-col items-center gap-16">
-          <VoiceOrb status={status} onClick={simulateConversation} />
+          <VoiceOrb status={status} onClick={handleOrbClick} />
         </div>
 
-        {/* Transcript */}
         <div
           ref={scrollRef}
-          className="relative z-10 w-full max-h-[35vh] overflow-y-auto mt-16 px-4 pb-6 scrollbar-thin"
+          className="relative z-10 w-full max-h-[35vh] overflow-y-auto mt-16 px-4 pb-6"
         >
           <ChatTranscript messages={messages} />
         </div>
 
-        {/* Empty state hint */}
         {messages.length === 0 && status === "idle" && (
           <p className="relative z-10 text-muted-foreground/60 text-sm mt-8 animate-fade-in-up">
             Sormak istediğiniz bir şey var mı?
@@ -106,7 +136,6 @@ const Index = () => {
         )}
       </main>
 
-      {/* Footer */}
       <footer className="px-6 py-3 border-t border-border/30 flex items-center justify-center">
         <p className="text-[10px] text-muted-foreground/40 tracking-wide">
           STT → LLM → TTS · Powered by Fal.ai
@@ -115,7 +144,5 @@ const Index = () => {
     </div>
   );
 };
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default Index;

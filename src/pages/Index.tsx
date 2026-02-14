@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import { Link } from "react-router-dom";
 import VoiceOrb from "@/components/VoiceOrb";
 import ChatTranscript, { type Message } from "@/components/ChatTranscript";
 import PipelineTimings from "@/components/PipelineTimings";
@@ -131,7 +132,13 @@ const Index = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
+          <Link
+            to="/ilac-takvimi"
+            className="text-xs text-primary/70 hover:text-primary transition-colors px-2 py-1 rounded-md hover:bg-primary/10"
+          >
+            💊 İlaç Takvimi
+          </Link>
           <div className={`w-2 h-2 rounded-full ${status !== "idle" ? "bg-primary animate-pulse" : "bg-muted-foreground/40"}`} />
           <span className="text-xs text-muted-foreground">
             {status !== "idle" ? "Aktif" : "Hazır"}

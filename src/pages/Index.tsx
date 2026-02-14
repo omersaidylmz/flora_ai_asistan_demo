@@ -6,6 +6,7 @@ import PipelineTimings from "@/components/PipelineTimings";
 import { useAudioRecorder } from "@/hooks/useAudioRecorder";
 import { sendVoiceToAI, playBase64Audio, type VoiceTimings } from "@/lib/voice-api";
 import { useToast } from "@/hooks/use-toast";
+import { useMedicationReminder } from "@/hooks/useMedicationReminder";
 
 type AgentStatus = "idle" | "listening" | "thinking" | "speaking";
 
@@ -19,6 +20,7 @@ const Index = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { isRecording, startRecording, stopRecording } = useAudioRecorder();
   const { toast } = useToast();
+  useMedicationReminder();
 
   // Live elapsed timer
   useEffect(() => {

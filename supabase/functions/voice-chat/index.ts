@@ -51,12 +51,52 @@ serve(async (req) => {
         );
       }
 
+      // Check for wake word "Hey Flora"
+      const isWakeWord = /hey\s*flora/i.test(userText);
+
+      if (isWakeWord) {
+        const greetingResponse = "Merhaba! Ben Flora, size nasıl yardımcı olabilirim?";
+        
+        // Skip LLM, go directly to TTS
+        const ttsStart = Date.now();
+        const ttsRes = await fetch(
+          "https://fal.run/freya-mypsdi253hbk/freya-tts/audio/speech",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Key ${FAL_KEY}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ input: greetingResponse, response_format: "wav" }),
+          }
+        );
+        timings.tts_ms = Date.now() - ttsStart;
+
+        let audio: string | null = null;
+        if (ttsRes.ok) {
+          const audioBuffer = await ttsRes.arrayBuffer();
+          audio = base64Encode(new Uint8Array(audioBuffer));
+        }
+
+        return new Response(
+          JSON.stringify({ user_text: userText, ai_response: greetingResponse, audio, timings, is_greeting: true }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
       // 3. LLM
       const llmStart = Date.now();
       const llmResult = await fal.run("fal-ai/any-llm", {
         input: {
-          prompt: `Kısa ve öz cevap ver. Soru: ${userText}`,
-          system_prompt: "Çok kısa ve öz cevaplar ver.",
+          prompt: userText,
+          system_prompt: `Sen Flora adında bir yapay zeka sesli asistansın. Türkçe konuşuyorsun. 
+Görevin:
+- Sağlık konularında bilgilendirici ve destekleyici tavsiyelerde bulunmak (doktor tavsiyesi yerine geçmez uyarısı ile).
+- Kişisel gelişim, motivasyon ve günlük yaşam konularında destek olmak.
+- Kullanıcının duygusal durumunu anlayarak empatik ve sıcak yanıtlar vermek.
+- Kısa, öz ve anlaşılır cevaplar vermek.
+- Gerektiğinde kullanıcıyı bir sağlık profesyoneline yönlendirmek.
+Her zaman nazik, anlayışlı ve destekleyici ol. Adın Flora.`,
         },
       });
       timings.llm_ms = Date.now() - llmStart;
@@ -99,8 +139,15 @@ serve(async (req) => {
       const llmStart = Date.now();
       const llmResult = await fal.run("fal-ai/any-llm", {
         input: {
-          prompt: `Kısa ve öz cevap ver. Soru: ${text}`,
-          system_prompt: "Çok kısa ve öz cevaplar ver.",
+          prompt: text,
+          system_prompt: `Sen Flora adında bir yapay zeka sesli asistansın. Türkçe konuşuyorsun. 
+Görevin:
+- Sağlık konularında bilgilendirici ve destekleyici tavsiyelerde bulunmak (doktor tavsiyesi yerine geçmez uyarısı ile).
+- Kişisel gelişim, motivasyon ve günlük yaşam konularında destek olmak.
+- Kullanıcının duygusal durumunu anlayarak empatik ve sıcak yanıtlar vermek.
+- Kısa, öz ve anlaşılır cevaplar vermek.
+- Gerektiğinde kullanıcıyı bir sağlık profesyoneline yönlendirmek.
+Her zaman nazik, anlayışlı ve destekleyici ol. Adın Flora.`,
         },
       });
       timings.llm_ms = Date.now() - llmStart;

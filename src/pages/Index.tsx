@@ -126,8 +126,8 @@ const Index = () => {
             </svg>
           </div>
           <div>
-            <h1 className="text-sm font-semibold text-foreground">Freya Voice AI</h1>
-            <p className="text-xs text-muted-foreground">Sesli Asistan</p>
+            <h1 className="text-sm font-semibold text-foreground">Flora AI</h1>
+            <p className="text-xs text-muted-foreground">Sağlık & Kişisel Asistan</p>
           </div>
         </div>
 
@@ -163,14 +163,14 @@ const Index = () => {
 
         {messages.length === 0 && status === "idle" && !timings && (
           <p className="relative z-10 text-muted-foreground/60 text-sm mt-8 animate-fade-in-up">
-            Sormak istediğiniz bir şey var mı?
+            "Hey Flora" diyerek başlayın
           </p>
         )}
       </main>
 
       <footer className="px-6 py-3 border-t border-border/30 flex items-center justify-center">
         <p className="text-[10px] text-muted-foreground/40 tracking-wide">
-          STT → LLM → TTS · Powered by Fal.ai
+          Flora AI · Sağlık & Kişisel Destek Asistanı
         </p>
       </footer>
     </div>

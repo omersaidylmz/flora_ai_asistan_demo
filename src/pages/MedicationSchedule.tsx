@@ -22,27 +22,27 @@ const schedule: TimeSlot[] = [
     label: "Sabah",
     time: "08:00",
     meds: [
-      { name: "İlaç A", purpose: "Tansiyon ilacı", dose: "1 adet" },
-      { name: "İlaç B", purpose: "Kalp desteği", dose: "1 adet" },
+      { name: "Amlodipin", purpose: "Tansiyon ilacı", dose: "1 adet" },
+      { name: "Metoprolol", purpose: "Kalp desteği", dose: "1 adet" },
     ],
-    note: "Bir bardak su ile, oturur pozisyonda alınır.",
+    note: "Bir bardak su ile alınır.",
   },
   {
     emoji: "☀️",
     label: "Öğle",
     time: "13:00",
     meds: [
-      { name: "İlaç C", purpose: "Mide koruyucu", dose: "1 adet" },
+      { name: "Pantoprazol", purpose: "Mide koruyucu", dose: "1 adet" },
     ],
-    note: "Aç karnına alınmamalı.",
+    note: "Tok karnına alınmalı.",
   },
   {
     emoji: "🌇",
     label: "Akşam",
     time: "18:00",
     meds: [
-      { name: "İlaç D", purpose: "Şeker dengesi", dose: "1 adet" },
-      { name: "İlaç E", purpose: "Vitamin desteği", dose: "1 adet" },
+      { name: "Metformin", purpose: "Şeker dengesi", dose: "1 adet" },
+      { name: "Vitamin D3K2", purpose: "Vitamin desteği", dose: "1 adet" },
     ],
   },
   {
@@ -50,15 +50,15 @@ const schedule: TimeSlot[] = [
     label: "Gece",
     time: "22:00",
     meds: [
-      { name: "İlaç F", purpose: "Uyku / sakinleştirici", dose: "1 adet" },
+      { name: "Melatonin", purpose: "Uyku / sakinleştirici", dose: "1 adet" },
     ],
-    note: "Alındıktan sonra ayağa kalkılmamalı. ❗ Pazar günü alınmaz.",
+    note: "Alındıktan sonra dinlenmeli. ❗ Pazar günü alınmaz.",
   },
 ];
 
 const weeklyNotes = [
   { days: "Pazartesi & Perşembe", note: "İlaç G – Haftada 2 gün (sabah) → 1 adet" },
-  { days: "Pazar", note: "İlaç F alınmaz (vücut dinlendirme günü)" },
+  { days: "Pazar", note: "Melatonin alınmaz (vücut dinlendirme günü)" },
 ];
 
 const MedicationSchedule = () => {
@@ -70,7 +70,7 @@ const MedicationSchedule = () => {
           <ArrowLeft className="w-4 h-4 text-muted-foreground" />
         </Link>
         <div>
-          <h1 className="text-sm font-semibold text-foreground">💊 Ayşe'nin İlaç Takvimi</h1>
+          <h1 className="text-sm font-semibold text-foreground">💊 Ahmet'in İlaç Takvimi</h1>
           <p className="text-xs text-muted-foreground">78 yaş · Haftalık program</p>
         </div>
       </header>
@@ -80,7 +80,7 @@ const MedicationSchedule = () => {
         <div className="rounded-2xl border border-border bg-card p-4 space-y-2">
           <h2 className="text-sm font-semibold text-foreground">👩‍🦳 Hasta Profili</h2>
           <div className="text-xs text-muted-foreground space-y-1 leading-relaxed">
-            <p><span className="text-foreground font-medium">Ad:</span> Ayşe</p>
+            <p><span className="text-foreground font-medium">Ad:</span> Ahmet</p>
             <p><span className="text-foreground font-medium">Yaş:</span> 78</p>
             <p><span className="text-foreground font-medium">Durum:</span> Evde bakım · Unutkanlık & tansiyon öyküsü</p>
             <p><span className="text-foreground font-medium">İlgi Alanları:</span> Genel kültür, tarih, Rus yazarları (Dostoyevski, Tolstoy, Çehov…)</p>

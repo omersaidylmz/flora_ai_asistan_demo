@@ -4,11 +4,64 @@ import VoiceOrb from "@/components/VoiceOrb";
 import ChatTranscript, { type Message } from "@/components/ChatTranscript";
 import PipelineTimings from "@/components/PipelineTimings";
 import { useAudioRecorder } from "@/hooks/useAudioRecorder";
-import { sendVoiceToAI, playBase64Audio, type VoiceTimings } from "@/lib/voice-api";
+import {
+  sendVoiceToAIStream,
+  warmVoiceEndpoint,
+  type VoiceTimings,
+  type VoiceStreamEvent,
+} from "@/lib/voice-api";
 import { useToast } from "@/hooks/use-toast";
 import { useMedicationReminder } from "@/hooks/useMedicationReminder";
 
 type AgentStatus = "idle" | "listening" | "thinking" | "speaking";
+
+class PcmStreamPlayer {
+  private ctx: AudioContext | null = null;
+  private nextTime = 0;
+  private sampleRate = 16000;
+
+  enqueue(pcmBytes: Uint8Array, sampleRate: number) {
+    if (!this.ctx) {
+      this.ctx = new AudioContext({ latencyHint: "interactive" });
+      this.nextTime = this.ctx.currentTime + 0.05;
+    }
+
+    this.sampleRate = sampleRate || this.sampleRate;
+    const pcm = new Int16Array(
+      pcmBytes.buffer,
+      pcmBytes.byteOffset,
+      Math.floor(pcmBytes.byteLength / 2)
+    );
+    const floatData = new Float32Array(pcm.length);
+    for (let i = 0; i < pcm.length; i += 1) {
+      floatData[i] = pcm[i] / 32768;
+    }
+
+    const buffer = this.ctx.createBuffer(1, floatData.length, this.sampleRate);
+    buffer.copyToChannel(floatData, 0);
+
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.ctx.destination);
+
+    const startAt = Math.max(this.nextTime, this.ctx.currentTime + 0.02);
+    source.start(startAt);
+    this.nextTime = startAt + buffer.duration;
+  }
+
+  getRemainingMs() {
+    if (!this.ctx) return 0;
+    return Math.max(0, (this.nextTime - this.ctx.currentTime) * 1000);
+  }
+
+  stop() {
+    if (this.ctx) {
+      this.ctx.close();
+      this.ctx = null;
+      this.nextTime = 0;
+    }
+  }
+}
 
 const Index = () => {
   const [status, setStatus] = useState<AgentStatus>("idle");
@@ -21,6 +74,8 @@ const Index = () => {
   const { isRecording, startRecording, stopRecording } = useAudioRecorder();
   const { toast } = useToast();
   useMedicationReminder();
+  const streamPlayerRef = useRef<PcmStreamPlayer | null>(null);
+  const hasStreamAudioRef = useRef(false);
 
   // Live elapsed timer
   useEffect(() => {
@@ -40,6 +95,19 @@ const Index = () => {
     }
   }, [messages]);
 
+  useEffect(() => {
+    // Keep the edge function warm to reduce cold-start latency.
+    warmVoiceEndpoint();
+    const interval = setInterval(warmVoiceEndpoint, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      streamPlayerRef.current?.stop();
+    };
+  }, []);
+
   const startStage = (stage: string) => {
     setActiveStage(stage);
     setStageStartTime(Date.now());
@@ -55,46 +123,83 @@ const Index = () => {
 
       setStatus("thinking");
       setTimings(null);
+      hasStreamAudioRef.current = false;
+      streamPlayerRef.current?.stop();
 
       // Show STT stage while request processes
       startStage("stt");
 
       try {
-        const result = await sendVoiceToAI(audioBlob);
+        await sendVoiceToAIStream(audioBlob, {
+          onEvent: (event: VoiceStreamEvent) => {
+            if (event.type === "stage") {
+              startStage(event.stage);
+              return;
+            }
 
-        // Set returned timings
-        if (result.timings) {
-          setTimings(result.timings);
-        }
-        setActiveStage(null);
+            if (event.type === "meta") {
+              if (event.timings) setTimings(event.timings);
+              if (event.user_text) {
+                setMessages((prev) => [
+                  ...prev,
+                  { role: "user", text: event.user_text || "", timestamp: new Date() },
+                ]);
+              }
+              return;
+            }
 
-        if (result.user_text) {
-          setMessages((prev) => [
-            ...prev,
-            { role: "user", text: result.user_text, timestamp: new Date() },
-          ]);
-        }
+            if (event.type === "text") {
+              if (event.timings) setTimings(event.timings);
+              if (event.ai_response) {
+                setMessages((prev) => [
+                  ...prev,
+                  { role: "ai", text: event.ai_response, timestamp: new Date() },
+                ]);
+              }
+              return;
+            }
 
-        if (result.ai_response) {
-          setMessages((prev) => [
-            ...prev,
-            { role: "ai", text: result.ai_response, timestamp: new Date() },
-          ]);
-        }
+            if (event.type === "audio") {
+              if (!streamPlayerRef.current) {
+                streamPlayerRef.current = new PcmStreamPlayer();
+              }
+              if (!hasStreamAudioRef.current) {
+                hasStreamAudioRef.current = true;
+                setStatus("speaking");
+                startStage("tts");
+              }
+              streamPlayerRef.current.enqueue(event.pcm, event.sample_rate);
+              return;
+            }
 
-        if (result.audio) {
-          setStatus("speaking");
-          startStage("playing");
-          try {
-            await playBase64Audio(result.audio);
-          } catch (e) {
-            console.error("Audio playback failed:", e);
-          }
-          setActiveStage(null);
-        }
+            if (event.type === "done") {
+              if (event.timings) setTimings(event.timings);
+              setActiveStage(null);
+              const remainingMs = streamPlayerRef.current?.getRemainingMs() ?? 0;
+              setTimeout(() => {
+                streamPlayerRef.current?.stop();
+                setStatus("idle");
+              }, remainingMs + 50);
+              return;
+            }
+
+            if (event.type === "error") {
+              setActiveStage(null);
+              streamPlayerRef.current?.stop();
+              setStatus("idle");
+              toast({
+                variant: "destructive",
+                title: "Hata",
+                description: event.message || "Bir hata oluÅŸtu",
+              });
+            }
+          },
+        });
       } catch (e) {
         console.error("Voice chat error:", e);
         setActiveStage(null);
+        streamPlayerRef.current?.stop();
+        setStatus("idle");
         toast({
           variant: "destructive",
           title: "Hata",
@@ -102,7 +207,6 @@ const Index = () => {
         });
       }
 
-      setStatus("idle");
     } else if (status === "idle") {
       try {
         await startRecording();
@@ -130,7 +234,7 @@ const Index = () => {
           </div>
           <div>
             <h1 className="text-sm font-semibold text-foreground">Flora AI</h1>
-            <p className="text-xs text-muted-foreground">Sağlık & Kişisel Asistan</p>
+            <p className="text-xs text-muted-foreground">Kişisel Sesli Asistan</p>
           </div>
         </div>
 
